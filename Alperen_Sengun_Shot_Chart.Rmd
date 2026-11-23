@@ -1,0 +1,158 @@
+---
+title: "Shot_Chart_AlperenSengun_Tutorial"
+output: html_document
+---
+  
+# Packages
+```{r}
+#install.packages("ggplot2")
+library("ggplot2")
+#install.packages("tidyverse")
+library("tidyverse")
+#install.packages("nbastatR")
+library("nbastatR")
+#install.packages("devtools")
+library("devtools")
+#install.packages("extrafont")
+library("extrafont")
+#install.packages("cowplot")
+library("cowplot")
+#install.packages("rlang")
+library("rlang")
+#install.packages("sportyR")
+library(sportyR)
+library(ggimage)
+```
+
+# Creating Court 
+```{r}
+library(sportyR)
+library(ggimage)
+
+# Houston Rockets renklerinde tüm çizgileri beyaz NBA yarı sahası
+rockets_court <- geom_basketball(
+  league = "NBA",
+  display_range = "offense",
+  color_updates = list(
+    court_apron = "#121212",
+    offensive_half_court = "#181818",
+    two_point_range = "#181818",
+    painted_area = "#CE1141",
+    free_throw_circle_fill = "#181818",
+    center_circle_fill = "#181818",
+    sideline = "#FFFFFF",
+    baseline = "#FFFFFF",
+    division_line = "#FFFFFF",
+    center_circle_outline = "#FFFFFF",
+    three_point_line = "#FFFFFF",
+    free_throw_circle_outline = "#FFFFFF",
+    free_throw_circle_dash = "#FFFFFF",
+    lane_boundary = "#FFFFFF",
+    lane_space_mark = "#FFFFFF",
+    restricted_arc = "#FFFFFF",
+    backboard = "#FFFFFF",
+    basket_ring = "#FF6B00",
+    net = "#FFFFFF"
+  )
+)
+```
+
+#Houston Logo
+```{r}
+# Rockets logosunu veri çerçevesi olarak tanımlayıp sahaya basma
+logo_url <- "https://thumb.wikimedia.org/wikipedia/en/thumb/2/28/Houston_Rockets.svg/960px-Houston_Rockets.svg.png?utm_source=en.wikipedia.org&utm_campaign=index&utm_content=thumbnail"
+logo_file <- tempfile(fileext = ".png")
+download.file(logo_url, logo_file, mode = "wb")
+
+logo_df <- data.frame(x = 3, y = 0, image = logo_file)
+
+rockets_court +
+  geom_image(
+    data = logo_df,
+    aes(x = x, y = y, image = image),
+    size = 0.20,
+    inherit.aes = FALSE
+  )
+```
+
+# NBA Data
+```{r}
+library(hoopR)
+
+sengun_raw <- nba_shotchartdetail(
+  team_id = "1610612745",
+  player_id = "1630578",
+  season = "2026-27",             # Tam sezon verisi için "2025-26" yazabilirsin
+  season_type = "Regular Season"
+)$Shot_Chart_Detail
+
+
+sengun_shots <- sengun_raw %>%
+  transmute(
+    game_date = GAME_DATE,
+    matchup = paste(HTM, "vs.", VTM),
+    period = as.numeric(PERIOD),
+    shot_zone = SHOT_ZONE_BASIC,
+    shot_area = SHOT_ZONE_AREA,
+    shot_distance = as.numeric(SHOT_DISTANCE),
+    action_type = ACTION_TYPE,
+    shot_type = SHOT_TYPE,
+    outcome = ifelse(SHOT_MADE_FLAG == "1", "Made", "Missed"),
+    x = 41.75 - (as.numeric(LOC_Y) / 10),
+    y = (as.numeric(LOC_X) / 10) * -1
+  )
+
+head(sengun_shots)
+```
+
+# NBA Chart
+```{r}
+# Plot Alperen Sengun shot chart on the Rockets-themed sportyR court
+p_sengun <- rockets_court +
+  geom_image(
+    data = logo_df,
+    aes(x = x, y = y, image = image),
+    size = 0.22,
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = sengun_shots,
+    aes(x = x, y = y, color = outcome, fill = outcome),
+    size = 2.6,
+    shape = 21,
+    alpha = 0.85,
+    stroke = 0.45
+  ) +
+  scale_color_manual(
+    values = c("Made" = "#00FF7F", "Missed" = "#E0E0E0"),
+    labels = c("Made", "Missed")
+  ) +
+  scale_fill_manual(
+    values = c("Made" = "#00FF7F", "Missed" = "#2A2A2A"),
+    labels = c("Made", "Missed")
+  ) +
+  labs(
+    title = "Alperen Sengun — Shot Chart",
+    subtitle = "Houston Rockets | NBA Regular Season",
+    caption = "Data: hoopR | Court: sportyR"
+  ) +
+  theme(
+    plot.background = element_rect(fill = "#121212", color = NA),
+    panel.background = element_rect(fill = "#121212", color = NA),
+    plot.title = element_text(color = "#FFFFFF", face = "bold", size = 12, hjust = 0.5, margin = margin(t = 10, b = 4)),
+    plot.subtitle = element_text(color = "#CCCCCC", size = 11, hjust = 0.5, margin = margin(b = 8)),
+    plot.caption = element_text(color = "#888888", size = 8, hjust = 0.5, margin = margin(t = 6, b = 8)),
+    legend.position = "top",
+    legend.background = element_rect(fill = "#121212", color = NA),
+    legend.key = element_rect(fill = "#121212", color = NA),
+    legend.title = element_blank(),
+    legend.text = element_text(color = "#FFFFFF", face = "bold", size = 10)
+  )
+
+# Render plot
+p_sengun
+
+# Export high-resolution PNG for portfolio
+# ggsave("Alperen_Sengun_Shot_Chart.png", plot = p_sengun, width = 8, height = 7, dpi = 300)
+```
+
