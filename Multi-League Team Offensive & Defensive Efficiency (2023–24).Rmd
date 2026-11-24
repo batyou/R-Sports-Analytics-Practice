@@ -1,0 +1,254 @@
+---
+title: "Multi-League Team Offensive & Defensive Efficiency (2023–24)"
+output: html_document
+date: "2026-11-23"
+---
+
+# Packages
+```{r}
+# install.packages("tidyverse")
+library(tidyverse)
+# install.packages("rvest")
+library(rvest)
+# install.packages("prismatic")
+library(prismatic)
+# install.packages("ggrepel")
+library(ggrepel)
+# install.packages("worldfootballR") # or devtools::install_github("JaseZiv/worldfootballR")
+library(worldfootballR)
+# install.packages("hoopR") # or devtools::install_github("sportsdataverse/hoopR")
+library(hoopR)
+# install.packages("euroleaguer") # or devtools::install_github("FlavioLeccese92/euroleaguer")
+library(euroleaguer)
+```
+
+# Turkish Süper Lig 2023–2024: Data Preparation
+```{r}
+# Scrape TFF standings page with Windows-1254 Turkish encoding
+tff_url <- "https://www.tff.org/default.aspx?pageID=1648"
+tff_tables <- read_html(tff_url, encoding = "Windows-1254") %>%
+  html_table(fill = TRUE)
+
+# Automatically locate the standings table (typically 18-19 teams and 9 columns)
+stsl_raw <- tff_tables %>%
+  keep(~ nrow(.x) >= 18 && nrow(.x) <= 22 && ncol(.x) == 9) %>%
+  .[[1]]
+
+# Assign clean column names and extract Squad, Goals For (GF), and Goals Against (GA)
+names(stsl_raw) <- c("Team", "O", "G", "B", "M", "A", "Y", "AV", "P")
+
+stsl <- stsl_raw %>%
+  filter(str_detect(O, "^\\d+$")) %>%
+  transmute(
+    Squad = str_remove(Team, "^\\d+\\.") %>% str_squish(),
+    GF = as.numeric(A),
+    GA = as.numeric(Y)
+  )
+
+```
+
+# Premier League 2023–2024: Data Preparation (xG vs. xGA)
+```{r}
+# Fetch 2023-24 Premier League match results with xG from worldfootballR repository
+prem_matches <- load_match_results(
+  country = "ENG",
+  gender = "M",
+  season_end_year = 2024,
+  tier = "1st"
+)
+
+# Aggregate home and away xG / xGA into team-level standings
+prem <- bind_rows(
+  prem_matches %>% transmute(Squad = Home, xG = as.numeric(Home_xG), xGA = as.numeric(Away_xG)),
+  prem_matches %>% transmute(Squad = Away, xG = as.numeric(Away_xG), xGA = as.numeric(Home_xG))
+) %>%
+  filter(!is.na(xG)) %>%
+  group_by(Squad) %>%
+  summarise(
+    xG = sum(xG, na.rm = TRUE),
+    xGA = sum(xGA, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+# EuroLeague 2023–2024: Data Preparation (ORtg vs. DRtg)
+```{r}
+# Fetch 2023-24 EuroLeague teams list
+teams_el <- getCompetitionTeams(season_code = "E2023") %>%
+  select(TeamCode, Team = AbbreviatedName)
+
+# Pull accumulated team stats for every EuroLeague club
+el_raw <- map_dfr(teams_el$TeamCode, function(code) {
+  getTeamStats(season_code = "E2023", team_code = code)$TeamAccumulated
+})
+
+# Calculate possessions, Offensive Rating (ORtg), and Defensive Rating (DRtg)
+el <- el_raw %>%
+  left_join(teams_el, by = "TeamCode") %>%
+  group_by(Team) %>%
+  summarise(
+    PTS = sum(as.numeric(PTS), na.rm = TRUE),
+    PTS_Against = sum(as.numeric(PTS) - as.numeric(PM), na.rm = TRUE),
+    Poss = sum(as.numeric(FGA) - as.numeric(OREB) + as.numeric(TO) + (0.44 * as.numeric(FTA)), na.rm = TRUE),
+    ORtg = (PTS / Poss) * 100,
+    DRtg = (PTS_Against / Poss) * 100,
+    .groups = "drop"
+  )
+```
+
+# NBA 2023–2024: Data Preparation (ORtg vs. DRtg)
+```{r}
+# Fetch 2023-24 NBA team advanced stats directly via hoopR
+nba_raw <- nba_leaguedashteamstats(
+  season = "2023-24",
+  measure_type = "Advanced"
+)
+
+# Extract Team name, Offensive Rating (ORtg), and Defensive Rating (DRtg)
+adv <- nba_raw$LeagueDashTeamStats %>%
+  transmute(
+    Team = TEAM_NAME,
+    ORtg = as.numeric(OFF_RATING),
+    DRtg = as.numeric(DEF_RATING)
+  )
+```
+
+# Scatter Plots
+```{r}
+# 1. Turkish Super Lig Scatter Plot
+stsl_plot <- stsl %>%
+  ggplot(aes(x = GF, y = GA, label = Squad)) +
+  geom_smooth(method = "lm", color = "gray25", fill = "gray20") +
+  geom_point(
+    aes(fill = "red", color = after_scale(clr_darken(fill, 0.3))),
+    shape = 21,
+    alpha = 0.8,
+    size = 3
+  ) +
+  geom_text_repel(size = 2.5, color = "white", min.segment.length = unit(0.1, "lines")) +
+  theme(
+    legend.position = "none",
+    plot.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.grid.major = element_line(colour = "gray20"),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(colour = "lightgrey"),
+    axis.text = element_text(colour = "lightgrey"),
+    axis.title = element_text(colour = "lightgrey"),
+    plot.title = element_text(colour = "white", hjust = 0.5, face = "bold", size = 15),
+    plot.subtitle = element_text(colour = "white", hjust = 0.5, face = "bold", size = 8)
+  ) +
+  labs(
+    title = "Goals For vs. Goals Against of Turkish Süper Lig Teams",
+    subtitle = "2023–24 Season (Source: TFF Official Standings)",
+    x = "Goals For (GF)",
+    y = "Goals Against (GA)"
+  ) +
+  scale_y_reverse()
+
+# 2. Premier League Scatter Plot
+prem_plot <- prem %>%
+  ggplot(aes(x = xG, y = xGA, label = Squad)) +
+  geom_smooth(method = "lm", color = "gray25", fill = "gray20") +
+  geom_point(
+    aes(fill = "red", color = after_scale(clr_darken(fill, 0.3))),
+    shape = 21,
+    alpha = 0.8,
+    size = 3
+  ) +
+  geom_text_repel(size = 2.5, color = "white", min.segment.length = unit(0.1, "lines")) +
+  theme(
+    legend.position = "none",
+    plot.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.grid.major = element_line(colour = "gray20"),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(colour = "lightgrey"),
+    axis.text = element_text(colour = "lightgrey"),
+    axis.title = element_text(colour = "lightgrey"),
+    plot.title = element_text(colour = "white", hjust = 0.5, face = "bold", size = 15),
+    plot.subtitle = element_text(colour = "white", hjust = 0.5, face = "bold", size = 8)
+  ) +
+  labs(
+    title = "xG vs. xGA of Premier League Teams",
+    subtitle = "2023–24 Season (Source: worldfootballR)",
+    x = "Expected Goals (xG)",
+    y = "Expected Goals Against (xGA)"
+  ) +
+  scale_y_reverse()
+
+# 3. NBA Scatter Plot
+nba_plot <- adv %>%
+  ggplot(aes(x = ORtg, y = DRtg, label = Team)) +
+  geom_smooth(method = "lm", color = "gray25", fill = "gray20") +
+  geom_point(
+    aes(fill = "orange", color = after_scale(clr_darken(fill, 0.3))),
+    shape = 21,
+    alpha = 0.8,
+    size = 3
+  ) +
+  geom_text_repel(size = 2.5, color = "white", min.segment.length = unit(0.1, "lines")) +
+  theme(
+    legend.position = "none",
+    plot.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.grid.major = element_line(colour = "gray20"),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(colour = "lightgrey"),
+    axis.text = element_text(colour = "lightgrey"),
+    axis.title = element_text(colour = "lightgrey"),
+    plot.title = element_text(colour = "white", hjust = 0.5, face = "bold", size = 15),
+    plot.subtitle = element_text(colour = "white", hjust = 0.5, face = "bold", size = 8)
+  ) +
+  labs(
+    title = "Offensive vs. Defensive Rating of NBA Teams",
+    subtitle = "2023–24 Regular Season (Source: NBA Stats via hoopR)",
+    x = "Offensive Rating (ORtg)",
+    y = "Defensive Rating (DRtg)"
+  ) +
+  scale_y_reverse()
+
+# 4. EuroLeague Scatter Plot
+el_plot <- el %>%
+  ggplot(aes(x = ORtg, y = DRtg, label = Team)) +
+  geom_smooth(method = "lm", color = "gray25", fill = "gray20") +
+  geom_point(
+    aes(fill = "orange", color = after_scale(clr_darken(fill, 0.3))),
+    shape = 21,
+    alpha = 0.8,
+    size = 3
+  ) +
+  geom_text_repel(size = 2.5, color = "white", min.segment.length = unit(0.1, "lines")) +
+  theme(
+    legend.position = "none",
+    plot.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.background = element_rect(fill = "gray15", colour = "gray15"),
+    panel.grid.major = element_line(colour = "gray20"),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(colour = "lightgrey"),
+    axis.text = element_text(colour = "lightgrey"),
+    axis.title = element_text(colour = "lightgrey"),
+    plot.title = element_text(colour = "white", hjust = 0.5, face = "bold", size = 15),
+    plot.subtitle = element_text(colour = "white", hjust = 0.5, face = "bold", size = 8)
+  ) +
+  labs(
+    title = "Offensive vs. Defensive Rating of EuroLeague Teams",
+    subtitle = "2023–24 Regular Season (Source: euroleaguer)",
+    x = "Offensive Rating (ORtg)",
+    y = "Defensive Rating (DRtg)"
+  ) +
+  scale_y_reverse()
+
+# Print all plots
+stsl_plot
+prem_plot
+nba_plot
+el_plot
+
+# Uncomment to export high-resolution PNG files
+# ggsave("superlig_efficiency_23_24.png", plot = stsl_plot, width = 10, height = 6, dpi = 300)
+# ggsave("premier_league_efficiency_23_24.png", plot = prem_plot, width = 10, height = 6, dpi = 300)
+# ggsave("nba_efficiency_23_24.png", plot = nba_plot, width = 10, height = 6, dpi = 300)
+# ggsave("euroleague_efficiency_23_24.png", plot = el_plot, width = 10, height = 6, dpi = 300)
+```
+
