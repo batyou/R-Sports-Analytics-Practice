@@ -1,0 +1,189 @@
+---
+title: "Polar/Pizza Tutorial: Alperen Şengün & Kenan Yıldız"
+output: html_document
+---
+
+# Package
+```{r}
+library(tidyverse)
+library(ggplot2)
+library(devtools)
+#devtools::install_github("JaseZiv/worldfootballR")
+library(worldfootballR)
+#install.packages("geomtextpath")
+library(geomtextpath)
+```
+
+# Basketball: Alperen Şengün (NBA 2025-26)
+```{r}
+adv  <- nba_leaguedashplayerstats(season = "2025-26", measure_type = "Advanced", per_mode = "Totals")$LeagueDashPlayerStats
+base <- nba_leaguedashplayerstats(season = "2025-26", measure_type = "Base", per_mode = "Totals")$LeagueDashPlayerStats
+
+d <- adv %>% select(PLAYER_ID, PLAYER_NAME, TEAM_ABBREVIATION, MIN, POSS, USG_PCT, AST_PCT, OREB_PCT, DREB_PCT, TM_TOV_PCT, DEF_RATING) %>%
+  left_join(base %>% select(PLAYER_ID, PTS, FGM, FGA, FG3M, FG3A, FTA, STL, BLK), by = "PLAYER_ID") %>%
+  mutate(across(-c(PLAYER_ID, PLAYER_NAME, TEAM_ABBREVIATION), as.numeric),
+         me = str_detect(stringi::stri_trans_general(PLAYER_NAME, "Latin-ASCII"), "Sengun")) %>%
+  # pool: players with at least 500 total minutes, plus the target player
+  filter(MIN >= 500 | me) %>%
+  transmute(PLAYER_NAME, me,
+    `Points Per Shot` = PTS/FGA, `2-Point %` = (FGM - FG3M)/(FGA - FG3A), `3-Point %` = FG3M/FG3A, `Free Throw Rate` = FTA/FGA,
+    `Usage %` = USG_PCT, `Assist %` = AST_PCT, `Ball Security` = -TM_TOV_PCT, `Off. Rebounding %` = OREB_PCT,
+    `Block Rate` = BLK/POSS, `Steal Rate` = STL/POSS, `Defensive Rating` = -DEF_RATING, `Def. Rebounding %` = DREB_PCT) %>%
+  # convert each stat to a 0-100 percentile within the pool
+  mutate(across(-c(PLAYER_NAME, me), ~ percent_rank(replace_na(.x, 0)) * 100))
+
+mine <- d %>% filter(me) %>% select(-PLAYER_NAME, -me)
+
+index      <- 1:12
+Statistic  <- names(mine)
+Percentile <- round(as.numeric(mine[1, ]))
+
+player_df <- data.frame(index, Statistic, Percentile) %>%
+  mutate(type = case_when(
+    index %in% 1:4  ~ "Scoring",
+    index %in% 5:8  ~ "Possession",
+    index %in% 9:12 ~ "Defending"
+  ))
+
+player_df$type <- factor(player_df$type, levels = c("Scoring", "Possession", "Defending"))
+
+player_df
+```
+
+```{r}
+color1 <- "#CE1141"   # Rockets red
+color2 <- "#000000"
+color3 <- "#C4CED4"   # Rockets silver
+
+ggplot(data = player_df, aes(x = reorder(Statistic, index), y = Percentile, label = Percentile, fill = type)) +
+  # add the bar/pizza slices that are colored
+  geom_bar(data = player_df, width = 1,
+           color = "oldlace",
+           stat = "identity") +
+  # wrap bar chart as around polar center
+  coord_curvedpolar() +  
+  # add the background behind each bar (alpha at .5 for slight transparency so the bars standout)
+  geom_bar(aes(y=100, fill=type), stat="identity", width=1, alpha=0.5) +
+  # add & customize line that border whole pizza
+  geom_hline(yintercept = seq(0, 100, by = 100),
+             color = "oldlace",
+             size = 1) +
+  # add & customize lines between each pizza slice
+  geom_vline(xintercept = seq(.5, 12, by = 1),
+             color = "oldlace",
+             size = .5) +
+  # add percentile labels (labels are fill by bar colors) - option 1
+    #geom_label(aes(label=Percentile, fill=type), color = "white", size=2.5, fontface="bold", family = "sans", show.legend = FALSE) +
+  # add percentile labels (labels are choice of fill and color) - option 2
+  geom_label(color = "gray20", fill = "oldlace", size=2.5, fontface="bold", family = "sans", show.legend = FALSE) +
+  # manually set the colors of bars (3 here for each group of stats (scoring, possession, defending))
+  scale_fill_manual(values=c(color1, color2, color3)) +
+  # theme manipulation to customize plot (play around with these!)
+  theme(legend.position = "top",
+        legend.direction = "horizontal",
+        legend.background = element_rect(fill = "oldlace", color="oldlace"),
+        legend.title = element_blank(),
+        legend.text = element_text(colour = "gray20", family = "sans", face = "bold"),
+        legend.key.size = unit(.5, "cm"),
+        legend.box.spacing = unit(0, "mm"),
+        plot.title = element_text(hjust = .5, colour = "gray20", face = "bold", size = 16, family = "sans"),
+        plot.subtitle = element_text(hjust = .5, colour = "gray20", size = 8, family = "sans"),
+        plot.background = element_rect(fill = "oldlace", color="oldlace"),
+        panel.background = element_rect(fill = "oldlace", color="oldlace"),
+        panel.grid = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks = element_blank(),
+        axis.text = element_text(face = "bold", size = 6.8, colour = "gray20"),
+        axis.title = element_blank(),
+        axis.text.x = element_text(face = "bold", size = 6, family = "sans")) +
+  # add title and subtitle
+  labs(title = "Alperen Sengun Percentile Rankings",
+       subtitle = "2025-26 // via: NBA.com (hoopR)", x = NULL, y = NULL)
+
+# save plot
+ggsave("sengun_polar.png", height = 6, width = 6, dpi = "retina")
+```
+
+# Soccer: Kenan Yıldız (Serie A 2025-26)
+```{r}
+# read FBref CSV; skip group-header row, make duplicate column names unique (Ast, Ast.1)
+rd  <- function(f) read_csv(paste0("C:/Users/HP/Desktop/R-Sports-Analytics-Practice/veriler/", f),
+                            skip = 1, col_types = cols(.default = "c"), name_repair = ~ make.unique(.x))
+key <- c("Player", "Squad", "Born")
+
+d <- rd("seriea_standard.csv") %>% select(all_of(key), Pos, `90s`, `G-PK`, Ast) %>%
+  left_join(rd("seriea_shooting.csv") %>% select(all_of(key), Sh, SoT, `SoT%`), by = key) %>%
+  left_join(rd("seriea_misc.csv") %>% select(all_of(key), Fls, Fld, Crs, Int, TklW, CrdY), by = key) %>%
+  mutate(across(-c(all_of(key), Pos), parse_number)) %>%
+  # pool: midfielders with at least 4 full 90s, plus the target player
+  filter(substr(Pos, 1, 2) == "MF", `90s` >= 4 | str_detect(Player, "Kenan")) %>%
+  # per-90 rates (negated fouls/cards: fewer = higher percentile)
+  transmute(Player,
+    `Non-Pen Goals` = `G-PK`/`90s`, Shots = Sh/`90s`, `Shots on Target` = SoT/`90s`, `SoT %` = `SoT%`,
+    Assists = Ast/`90s`, `Goal Contrib.` = (`G-PK` + Ast)/`90s`, Crosses = Crs/`90s`, `Fouls Won` = Fld/`90s`,
+    `Tackles Won` = TklW/`90s`, Interceptions = Int/`90s`, `Few Fouls` = -Fls/`90s`, `Few Cards` = -CrdY/`90s`) %>%
+  # convert each stat to a 0-100 percentile within the pool
+  mutate(across(-Player, ~ percent_rank(replace_na(.x, 0)) * 100))
+
+me <- d %>% filter(str_detect(Player, "Kenan")) %>% select(-Player)
+
+index      <- 1:12
+Statistic  <- names(me)
+Percentile <- round(as.numeric(me[1, ]))
+
+player_df <- data.frame(index, Statistic, Percentile) %>%
+  mutate(type = case_when(
+    index %in% 1:4  ~ "Attacking",
+    index %in% 5:8  ~ "Creating",
+    index %in% 9:12 ~ "Defending"
+  ))
+
+player_df$type <- factor(player_df$type, levels = c("Attacking", "Creating", "Defending"))
+```
+
+```{r}
+color1 <- "#111111"   # Juventus black
+color2 <- "grey"
+color3 <- "#D4AF37"   # gold
+
+ggplot(data = player_df, aes(x = reorder(Statistic, index), y = Percentile, label = Percentile, fill = type)) +
+  # add the colored pizza slices
+  geom_bar(width = 1, color = "oldlace", stat = "identity") +
+  # wrap the bar chart around a polar center
+  coord_curvedpolar() +
+  # add the semi-transparent background behind each slice (full 100)
+  geom_bar(aes(y = 100, fill = type), stat = "identity", width = 1, alpha = 0.5) +
+  # add the outer border of the pizza
+  geom_hline(yintercept = seq(0, 100, by = 100), color = "oldlace", linewidth = 1) +
+  # add the lines between slices
+  geom_vline(xintercept = seq(.5, 12, by = 1), color = "oldlace", linewidth = .5) +
+  # add percentile labels
+  geom_label(color = "gray20", fill = "oldlace", size = 2.5, fontface = "bold", show.legend = FALSE) +
+  # set colors manually (one per stat group)
+  scale_fill_manual(values = c(color1, color2, color3)) +
+  # customize the theme
+  theme(legend.position = "top",
+        legend.direction = "horizontal",
+        legend.background = element_rect(fill = "oldlace", color = "oldlace"),
+        legend.title = element_blank(),
+        legend.text = element_text(colour = "gray20", face = "bold"),
+        legend.key.size = unit(.5, "cm"),
+        legend.box.spacing = unit(0, "mm"),
+        plot.title = element_text(hjust = .5, colour = "gray20", face = "bold", size = 16),
+        plot.subtitle = element_text(hjust = .5, colour = "gray20", size = 8),
+        plot.background = element_rect(fill = "oldlace", color = "oldlace"),
+        panel.background = element_rect(fill = "oldlace", color = "oldlace"),
+        panel.grid = element_blank(),
+        axis.text.y = element_blank(),
+        axis.ticks = element_blank(),
+        axis.title = element_blank(),
+        axis.text.x = element_text(face = "bold", size = 7, colour = "gray20")) +
+  # add title and subtitle
+  labs(title = "Kenan Yıldız Scouting Report",
+       subtitle = "2025-26 Serie A // via: FBref", x = NULL, y = NULL)
+
+# save plot
+#ggsave("yildiz_polar.png", height = 6, width = 6, dpi = 300)
+```
+
+
