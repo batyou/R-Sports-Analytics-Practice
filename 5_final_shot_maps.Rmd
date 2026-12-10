@@ -1,0 +1,166 @@
+---
+title: "Final Shot Maps: Hayes-Davis (EuroLeague 2025) and the 2022 World Cup Final"
+output: html_document
+---
+
+# Packages
+```{r}
+library(tidyverse)
+library(sportyR)
+library(cowplot)
+library(ggimage)
+library(euroleaguer)
+library(StatsBombR)
+library(SBpitch)
+```
+
+# Basketball data
+```{r}
+# 2025 EuroLeague final: Monaco 70 - 81 Fenerbahce (season E2024, game 330)
+shots <- getGamePoints(season_code = "E2024", game_code = 330)
+
+# Hayes-Davis (Final Four MVP), field goals only
+shots <- shots %>%
+  filter(str_detect(Player, "HAYES-DAVIS"),
+         Action_ID %in% c("2FGM", "2FGA", "3FGM", "3FGA")) %>%
+  mutate(outcome = if_else(Action_ID %in% c("2FGM", "3FGM"), "Made", "Missed"),
+         # API: cm, origin under the basket -> sportyR: meters, rotated court
+         x = -CoordX / 100,
+         y = 12.425 - CoordY / 100)
+```
+
+# Court aesthetics (Fenerbahce colors)
+```{r}
+court <- geom_basketball(
+  'fiba',
+  display_range = 'offense',
+  rotation = 90,
+  color_updates = list(
+    # main court color
+    offensive_half_court = '#002D62',
+    defensive_half_court = '#002D62',
+    # area inside the 3PT line
+    two_point_range = '#002D62',
+    # out of bounds court color
+    court_apron = '#001a3d',
+    # mid court line, end line, sideline
+    division_line = '#FFED00',
+    endline = '#FFED00',
+    sideline = '#FFED00',
+    # 3PT line
+    three_point_line = '#FFED00',
+    # center circle
+    center_circle_outline = '#FFED00',
+    center_circle_fill = '#002D62',
+    # small marks on the lane / sideline / bench
+    lane_space_mark = '#FFED00',
+    inbounding_line = '#FFED00',
+    substitution_line = '#001a3d',
+    team_bench_line = '#001a3d',
+    baseline_lower_defensive_box = '#FFED00',
+    lane_lower_defensive_box = '#FFED00',
+    # paint and free throw lane
+    painted_area = '#0a4a99',
+    lane_boundary = '#FFED00',
+    # free throw circle
+    free_throw_circle_outline = '#FFED00',
+    free_throw_circle_fill = '#0a4a99',
+    free_throw_circle_dash = '#FFED00',
+    # restricted area arc, backboard, rim, net
+    restricted_arc = '#FFED00',
+    backboard = '#ffffff',
+    basket_ring = '#FFED00',
+    net = '#ffffff'
+  )
+)
+```
+
+# Fenerbahce logo (for fun)
+```{r}
+# download the logo and put it in a data frame so geom_image can place it
+logo_url <- "https://upload.wikimedia.org/wikipedia/tr/archive/0/00/20260709222548%21FenerbahceErkekBasketbol.png"
+logo_file <- tempfile(fileext = ".png")
+download.file(logo_url, logo_file, mode = "wb")
+
+logo_df <- data.frame(x = 0, y = 3.5 , image = logo_file)
+```
+
+# Basketball plotting
+```{r}
+p1 <- court +
+  geom_image(data = logo_df, aes(x = x, y = y, image = image),
+             size = 0.14, inherit.aes = FALSE) +
+  geom_point(shots, mapping = aes(x = x, y = y, color = outcome), size = 3) +
+  scale_color_manual(values = c("green3", "red2"), labels = c("Made", "Missed")) +
+  theme(plot.background = element_rect(fill = "gray15", color = NA),
+        plot.title = element_text(colour = "white", hjust = .5, face = "bold", size = 14),
+        plot.subtitle = element_text(colour = "white", hjust = .5, size = 8),
+        plot.caption = element_text(colour = "white", size = 6),
+        legend.position = "bottom",
+        legend.title = element_blank(),
+        legend.key = element_rect(fill = "transparent", colour = "transparent"),
+        legend.background = element_rect(fill = "transparent", colour = "transparent"),
+        legend.text = element_text(size = 8, face = "bold", colour = "white")) +
+  labs(title = "Nigel Hayes-Davis - Final Four MVP",
+       subtitle = "2025 EuroLeague Final: Monaco 70-81 Fenerbahce",
+       caption = "Data: EuroLeague API via euroleaguer")
+
+cowplot::ggdraw(p1) +
+  theme(plot.background = element_rect(fill = "gray15", color = NA))
+
+#ggsave("hayes_davis_final_shots.png", height = 6.5, width = 6, dpi = "retina")
+```
+
+# Soccer data / court aesthetics
+```{r}
+# 2022 World Cup final: Argentina 3-3 France (StatsBomb open data)
+matches <- FreeMatches(Competitions = FreeCompetitions() %>%
+                         filter(competition_id == 43, season_name == "2022"))
+final <- matches %>% filter(match_date == "2022-12-18")
+
+soccer_shots <- get.matchFree(final) %>%
+  # shots in open play / extra time only (period 5 = penalty shootout)
+  filter(type.name == "Shot", period < 5) %>%
+  transmute(team = team.name,
+            player = player.name,
+            x = map_dbl(location, 1),
+            y = map_dbl(location, 2),
+            outcome = shot.outcome.name == "Goal")
+
+# StatsBomb: both teams attack left to right on a 120 x 80 pitch,
+# so flip France to put the two teams on opposite halves
+soccer_shots1 <- soccer_shots %>%
+  mutate(x = if_else(team == "France", 120 - x, x),
+         y = if_else(team == "France", 80 - y, y),
+         y = 80 - y)
+```
+
+# Soccer Plotting
+```{r}
+p2 <- create_Pitch(grass_colour = "gray15", background_colour = "gray15", line_colour = "gray50") +
+  geom_point(soccer_shots1, mapping = aes(x = x, y = y, color = outcome), size = 2) +
+  scale_color_manual(breaks = c("TRUE", "FALSE"), values = c("green3", "lightgrey"), labels = c("Goal", "No Goal")) +
+  scale_x_continuous(limits = c(0, 120)) +
+  scale_y_continuous(limits = c(0, 80)) +
+  theme(
+    plot.background = element_rect(colour = "gray15", fill = "gray15"),
+    plot.title = element_text(color = "white", hjust = .5, size = 16, face = "bold", vjust = -1),
+    plot.subtitle = element_text(color = "white", hjust = .5, size = 8, face = "bold", vjust = -4),
+    plot.caption = element_text(color = "white", hjust = .5, size = 6, face = "bold", vjust = 4),
+    legend.position = c(.1, .13),
+    legend.title = element_blank(),
+    legend.key = element_rect(fill = "transparent", colour = "transparent"),
+    legend.background = element_rect(fill = "transparent", colour = "transparent"),
+    legend.text = element_text(hjust = .4, vjust = .5, size = 6, face = "bold", colour = "white")) +
+  labs(title = "World Cup Final Shot Chart",
+       subtitle = "Argentina 3-3 France, Dec. 18, 2022 (excl. penalty shootout)",
+       caption = "Data: StatsBomb Open Data") +
+  annotate("text", label = "France", x = 30, y = 75, size = 3, color = "white", fontface = "bold") +
+  annotate("text", label = "Argentina", x = 90, y = 75, size = 3, color = "white", fontface = "bold")
+
+cowplot::ggdraw(p2) +
+  theme(plot.background = element_rect(fill = "gray15", color = "gray15"),
+        panel.background = element_rect(fill = "gray15", color = "gray15"))
+
+#ggsave("soccer_shot_chart.png", height = 5, width = 8, dpi = "retina")
+```
